@@ -18,6 +18,39 @@ function doUndo() { if (!undo.length) return; redo.push(snap()); restore(undo.po
 function doRedo() { if (!redo.length) return; undo.push(snap()); restore(redo.pop()); saveLayout(); refresh(); }
 const dirty = () => S && docText() !== saved;
 
+/* ===== Tabs: each open file keeps its own document, view, selection, undo and file handle ===== */
+let docs = [], cur = -1;
+const BLANK = '[ELECTRICAL]\r\nmajor = 2\r\nminor = 3\r\n';
+function stash() { if (cur >= 0 && docs[cur]) Object.assign(docs[cur], { S, view, sel, undo, redo, handle, diskTime, simOff, simOpen, saved, simOn, dirty: dirty() }); }
+function fresh(h, time) { view = { x: 40, y: 40, k: 1 }; sel = new Set(); undo = []; redo = []; handle = h || null; diskTime = time || 0; simOff = new Set(); simOpen = new Set(); simOn = false; saved = docText(); }
+function show(i) {
+  if (i === cur || !docs[i]) return; stash(); cur = i; const d = docs[i];
+  ({ S, view, sel, undo, redo, handle, diskTime, simOff, simOpen, saved, simOn } = d); touch(); hideMenu(); refresh();
+}
+function blankTab() { stash(); S = parseDoc(BLANK); touch(); fresh(); docs.push({ label: '' }); cur = docs.length - 1; refresh(); }
+const docDirty = i => i === cur ? dirty() : docs[i].dirty;
+const docName = i => (i === cur ? S : docs[i].S).name;
+async function closeTab(i) {
+  if (!docs[i]) return;
+  if (docDirty(i) && !await ask('Close without saving?', `<p>${esc(tabLabels()[i])} has changes that were not saved.</p>`, 'Close')) return;
+  if (i === cur) { docs.splice(i, 1); cur = -1; if (!docs.length) blankTab(); else show(Math.min(i, docs.length - 1)); }
+  else { docs.splice(i, 1); if (i < cur) cur--; drawTabs(); }
+  rememberTabs();
+}
+function tabLabels() { // files are usually all called systems.cfg, so repeats get a number until renamed
+  const base = docs.map((d, i) => d.label || docName(i)), seen = {};
+  return base.map(b => { const n = base.filter(x => x === b).length; seen[b] = (seen[b] || 0) + 1; return n > 1 ? b + ' (' + seen[b] + ')' : b; });
+}
+function drawTabs() {
+  const L = tabLabels();
+  $('#tabs').innerHTML = docs.map((d, i) => `<div class="tabi ${i === cur ? 'on' : ''}" role="tab" aria-selected="${i === cur}" tabindex="0" data-doc="${i}" title="${esc(docName(i) + (d.label ? ' · ' + d.label : '') + '\nDouble-click to rename the tab. Middle-click to close.')}"><span>${esc(L[i])}</span>${docDirty(i) ? '<b aria-label="unsaved">•</b>' : ''}<button data-close="${i}" aria-label="Close ${esc(L[i])}" title="Close">×</button></div>`).join('') + '<button id="tabNew" title="New tab" aria-label="New tab">+</button>';
+}
+async function renameTab(i) {
+  if (!await ask('Rename tab', `<p>Only the tab label changes, not the file name.</p><input id="tabName" value="${esc(docs[i].label || '')}" placeholder="${esc(docName(i))}" style="width:100%" spellcheck="false">`, 'Rename')) return;
+  docs[i].label = ($('#tabName') || {}).value.trim(); drawTabs(); rememberTabs();
+}
+function rememberTabs() { stash(); idb('put', docs.filter(d => d.handle).map(d => ({ h: d.handle, label: d.label || '' })), 'tabs'); }
+
 /* ===== Layout memory (kept outside the cfg) ===== */
 const layoutOf = () => Object.fromEntries(Object.entries(S.pos).filter(([i]) => byId(+i)).map(([i, p]) => [key(byId(+i)), [Math.round(p.x), Math.round(p.y)]]));
 function saveLayout() {
@@ -168,7 +201,7 @@ function refresh() {
 }
 function drawBar() {
   const n = c => issues.filter(i => i.sev === c).length, v = version();
-  $('#file').textContent = S.name + (dirty() ? ' •' : ''); document.title = (dirty() ? '• ' : '') + S.name + ' – Electrical editor';
+  drawTabs(); document.title = (dirty() ? '• ' : '') + (tabLabels()[cur] || S.name) + ' – Electrical editor';
   $('#badge').innerHTML = n('error') || n('warn') ? (n('error') ? `<b class="error">${n('error')}</b>` : '') + (n('warn') ? `<b class="warn">${n('warn')}</b>` : '') : '';
   $('#ver').value = v.major === 2 && v.minor !== undefined ? '2.' + v.minor : ''; $('#bUndo').disabled = !undo.length; $('#bRedo').disabled = !redo.length;
   $('#bSave').disabled = !dirty(); $('#bSim').setAttribute('aria-pressed', simOn);
@@ -277,25 +310,28 @@ function dupSel() {
 }
 
 /* ===== File handling ===== */
-async function load_(name, bytes, h, time) {
-  if (dirty() && !await ask('Discard unsaved changes?', `<p>${esc(S.name)} has changes that were not saved.</p>`, 'Discard')) return;
+async function load_(name, bytes, h, time, label) {
+  if (h) for (let i = 0; i < docs.length; i++) { // the same file opened twice would let two tabs overwrite each other
+    const o = i === cur ? handle : docs[i].handle; if (o && o.isSameEntry && await o.isSameEntry(h).catch(() => false)) { show(i); toast(tabLabels()[i] + ' is already open.'); return false; }
+  }
   const d = decodeBytes(bytes), doc = parseDoc(d.text); doc.enc = d.enc; doc.bom = d.bom; doc.name = name;
-  const old = S; S = doc; touch();
+  const reuse = cur >= 0 && !handle && !dirty() && !entries().length && !docs[cur].label; // an untouched empty tab is replaced
+  stash(); const old = S; S = doc; touch();
   const legacy = hasSection() && version().major !== 2 && entries().some(e => seg(e, 'Connections'));
-  if (legacy) { S = old; touch(); toast(name + ' uses the legacy (major ' + (version_(doc) ?? 'unset') + ') electrical system. This editor needs major = 2.', true); return; }
-  handle = h || null; diskTime = time || 0; undo = []; redo = []; sel.clear(); simOff.clear(); simOpen.clear(); saved = docText();
+  if (legacy) { S = old; touch(); toast(name + ' uses the legacy (major ' + (version_(doc) ?? 'unset') + ') electrical system. This editor needs major = 2.', true); return false; }
+  fresh(h, time); if (reuse) docs[cur] = { label: label || '' }; else { docs.push({ label: label || '' }); cur = docs.length - 1; }
   initLayout(); refresh(); fit(); $('#world').scrollTop = 0;
   if (!hasSection()) toast(name + ' has no [ELECTRICAL] section. One is added with the first component.');
-  if (h) idb('put', h);
+  if (h) rememberTabs(); return true;
 }
 const version_ = doc => { const l = doc.lines.find(x => x.el && /^\s*major\s*=/i.test(x.raw)); return l && l.raw.split('=')[1].trim(); };
 async function openFile() {
   try {
-    if (window.showOpenFilePicker) { const [h] = await showOpenFilePicker({ types: [{ description: 'systems.cfg', accept: { 'text/plain': ['.cfg'] } }] }); await openHandle(h); }
+    if (window.showOpenFilePicker) { const hs = await showOpenFilePicker({ multiple: true, types: [{ description: 'systems.cfg', accept: { 'text/plain': ['.cfg'] } }] }); for (const h of hs) await openHandle(h); }
     else $('#pick').click();
   } catch (x) { if (x.name !== 'AbortError') toast(x.message, true); }
 }
-async function openHandle(h) { const f = await h.getFile(); await load_(f.name, new Uint8Array(await f.arrayBuffer()), h, f.lastModified); }
+async function openHandle(h, label) { const f = await h.getFile(); return load_(f.name, new Uint8Array(await f.arrayBuffer()), h, f.lastModified, label); }
 async function saveFile(as) {
   if (!S) return; const c = changes();
   if (!as && !c.length) return;
@@ -308,13 +344,13 @@ async function saveFile(as) {
     else {
       if (as || !h) h = await showSaveFilePicker({ suggestedName: S.name, types: [{ description: 'cfg', accept: { 'text/plain': ['.cfg'] } }] });
       else if ((await h.getFile()).lastModified !== diskTime && !await ask('The file changed on disk', '<p>Another program edited it since you opened it. Writing now replaces those edits.</p>', 'Replace')) return;
-      const w = await h.createWritable(); await w.write(bytes); await w.close(); handle = h; const f = await h.getFile(); diskTime = f.lastModified; S.name = f.name; idb('put', h);
+      const w = await h.createWritable(); await w.write(bytes); await w.close(); handle = h; const f = await h.getFile(); diskTime = f.lastModified; S.name = f.name;
     }
-    saved = docText(); S.lines.forEach(l => { if (l.k === 'e') { l.raw = lineText(l); l.dirty = false; } }); S.orig = S.lines.map(l => ({ id: l.id, text: l.raw })); undo = []; redo = []; saveLayout(); refresh(); toast('Saved ' + S.name);
+    saved = docText(); S.lines.forEach(l => { if (l.k === 'e') { l.raw = lineText(l); l.dirty = false; } }); S.orig = S.lines.map(l => ({ id: l.id, text: l.raw })); undo = []; redo = []; saveLayout(); refresh(); rememberTabs(); toast('Saved ' + S.name);
   } catch (x) { if (x.name !== 'AbortError') toast('Not saved: ' + x.message, true); }
 }
-function idb(op, v) { return new Promise(res => { try { const r = indexedDB.open('msfsElec', 1); r.onupgradeneeded = () => r.result.createObjectStore('h'); r.onerror = () => res(null); r.onsuccess = () => { try { const t = r.result.transaction('h', 'readwrite').objectStore('h'), q = op === 'put' ? t.put(v, 'last') : t.get('last'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (_) { res(null); } }; } catch (_) { res(null); } }); }
-function newDoc() { const e = new TextEncoder(); load_('systems.cfg', e.encode('[ELECTRICAL]\r\nmajor = 2\r\nminor = 3\r\n')); }
+function idb(op, v, k = 'last') { return new Promise(res => { try { const r = indexedDB.open('msfsElec', 1); r.onupgradeneeded = () => r.result.createObjectStore('h'); r.onerror = () => res(null); r.onsuccess = () => { try { const t = r.result.transaction('h', 'readwrite').objectStore('h'), q = op === 'put' ? t.put(v, k) : t.get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (_) { res(null); } }; } catch (_) { res(null); } }); }
+const newDoc = blankTab;
 function exportLayout() { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ file: S.name, layout: layoutOf() }, null, 1)], { type: 'application/json' })); a.download = S.name.replace(/\.cfg$/i, '') + '.layout.json'; a.click(); }
 
 /* ===== Canvas input ===== */
@@ -376,8 +412,9 @@ document.addEventListener('dragstart', ev => { const l = ev.target.closest('[dat
 addEventListener('dragover', ev => { ev.preventDefault(); const e = dragLib && dragLib.lib && hitEntry(ev); document.querySelectorAll('.droph').forEach(x => x.classList.remove('droph')); if (e) { const g = document.querySelector(`#world [data-id="${e.id}"]`); if (g) g.classList.add('droph'); } });
 addEventListener('dragend', () => { dragLib = null; });
 addEventListener('drop', async ev => {
-  ev.preventDefault(); const it = [...(ev.dataTransfer.items || [])].find(i => i.kind === 'file');
-  if (it) { const f = it.getAsFile(); const h = it.getAsFileSystemHandle ? await it.getAsFileSystemHandle().catch(() => null) : null; if (/\.json$/i.test(f.name)) return importLayout(f); return load_(f.name, new Uint8Array(await f.arrayBuffer()), h, f.lastModified); }
+  ev.preventDefault(); // read every item before the first await: the drop data is gone once the handler yields
+  const its = [...(ev.dataTransfer.items || [])].filter(i => i.kind === 'file').map(i => [i.getAsFile(), i.getAsFileSystemHandle ? i.getAsFileSystemHandle().catch(() => null) : null]);
+  if (its.length) { for (const [f, hp] of its) { if (/\.json$/i.test(f.name)) { await importLayout(f); continue; } await load_(f.name, new Uint8Array(await f.arrayBuffer()), await hp, f.lastModified); } return; }
   const d = dragLib; dragLib = null; if (!d || !ev.target.closest('#canvas')) return; const w = toWorld(ev); d.type ? create(d.type, w.x, w.y) : dropOn(byId(d.lib), hitEntry(ev), w);
 });
 async function importLayout(f) { try { const j = JSON.parse(await f.text()); edit(() => { const n = applyLayout(j.layout); toast('Placed ' + n + ' components'); }); fit(); } catch (x) { toast('Not a layout file: ' + x.message, true); } }
@@ -416,20 +453,39 @@ $('#panel').addEventListener('change', ev => {
 const act = { bNew: newDoc, bOpen: openFile, bSave: () => saveFile(false), bSaveAs: () => saveFile(true), bUndo: doUndo, bRedo: doRedo, bFit: () => fit(), bLayout: () => { edit(autoLayout); fit(); }, bSim: () => { simOn = !simOn; refresh(); }, bLayOut: exportLayout, bLayIn: () => $('#pickLay').click(), bTheme: () => { const d = document.documentElement, n = d.dataset.theme === 'light' ? 'dark' : 'light'; d.dataset.theme = n; store.set('theme', n); } };
 for (const k in act) $('#' + k).addEventListener('click', act[k]);
 $('#ver').addEventListener('change', ev => { const [a, b] = ev.target.value.split('.'); if (b) edit(() => setVersion(+a, +b)); });
-$('#pick').addEventListener('change', async ev => { const f = ev.target.files[0]; if (f) load_(f.name, new Uint8Array(await f.arrayBuffer()), null, 0); ev.target.value = ''; });
+$('#pick').addEventListener('change', async ev => { const fs = [...ev.target.files]; ev.target.value = ''; for (const f of fs) await load_(f.name, new Uint8Array(await f.arrayBuffer()), null, 0); });
+$('#tabs').addEventListener('click', ev => { const x = ev.target.closest('[data-close]'), t = ev.target.closest('[data-doc]'); if (ev.target.id === 'tabNew') blankTab(); else if (x) closeTab(+x.dataset.close); else if (t) show(+t.dataset.doc); });
+$('#tabs').addEventListener('auxclick', ev => { const t = ev.target.closest('[data-doc]'); if (ev.button === 1 && t) { ev.preventDefault(); closeTab(+t.dataset.doc); } });
+$('#tabs').addEventListener('dblclick', ev => { const t = ev.target.closest('[data-doc]'); if (t && !ev.target.closest('[data-close]')) renameTab(+t.dataset.doc); });
+$('#tabs').addEventListener('keydown', ev => { const t = ev.target.closest('[data-doc]'); if (!t || ev.target !== t) return; const i = +t.dataset.doc; if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(i); } else if (ev.key === 'Delete') closeTab(i); else if (ev.key === 'F2') renameTab(i); else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') { const n = (i + (ev.key === 'ArrowRight' ? 1 : -1) + docs.length) % docs.length; show(n); const el = $(`[data-doc="${n}"]`); if (el) el.focus(); } });
+const nextTab = d => { if (docs.length > 1) show((cur + d + docs.length) % docs.length); };
 $('#pickLay').addEventListener('change', ev => { if (ev.target.files[0]) importLayout(ev.target.files[0]); ev.target.value = ''; });
 addEventListener('keydown', ev => {
   if ($('#dlg').open) return; const typing = /INPUT|SELECT|TEXTAREA/.test(ev.target.tagName), c = ev.ctrlKey || ev.metaKey, k = ev.key.toLowerCase();
   const run = f => { ev.preventDefault(); f(); };
+  if (ev.altKey && !c && (ev.key === 'PageDown' || ev.key === 'PageUp')) return run(() => nextTab(ev.key === 'PageDown' ? 1 : -1)); // Ctrl+Tab belongs to the browser
   if (c && k === 's') { if (typing) ev.target.blur(); return run(() => saveFile(ev.shiftKey)); } if (c && k === 'o') return run(openFile); if (c && k === 'f') return run(() => $('#find').focus());
   if (typing) return;
   if (c && k === 'z') return run(ev.shiftKey ? doRedo : doUndo); if (c && k === 'y') return run(doRedo); if (c && k === 'd') return run(dupSel); if (c && k === 'a') return run(() => { sel = new Set(NODET.flatMap(t => entries(t)).map(e => e.id)); refresh(); });
   if (c) return; if (k === 'delete' || k === 'backspace') return run(delSel); if (k === 'f') return run(() => fit(sel.size && bounds(sel) ? sel : null)); if (k === 't') return run(act.bSim); if (k === 'escape') { hideMenu(); sel.clear(); refresh(); }
 });
-addEventListener('beforeunload', ev => { if (dirty()) ev.preventDefault(); });
+addEventListener('beforeunload', ev => { if (docs.some((d, i) => docDirty(i))) ev.preventDefault(); });
 
 /* ===== Start ===== */
 document.documentElement.dataset.theme = store.get('theme', 'dark');
 $('#palette').innerHTML = NODET.map(t => `<button draggable="true" data-pal="${t}" class="${t}"><svg viewBox="-13 -13 26 26"><g class="ico">${ICON[t] || '<path d="M-11 0h22M-7 0v8M0 0v8M7 0v8" />'}</g></svg>${TYPES[t].label}</button>`).join('');
-S = blank(); S = parseDoc('[ELECTRICAL]\r\nmajor = 2\r\nminor = 3\r\n'); touch(); saved = docText(); refresh();
-idb('get').then(h => { if (!h || !h.getFile) return; const b = $('#bLast'); b.hidden = false; b.textContent = 'Reopen ' + h.name; b.onclick = async () => { try { if (await h.requestPermission({ mode: 'readwrite' }) === 'granted') await openHandle(h); } catch (x) { toast(x.message, true); } }; });
+blankTab();
+(async () => { // offer the tabs that were open last time (older versions stored one handle under 'last')
+  let list = await idb('get', null, 'tabs'); if (!Array.isArray(list) || !list.length) { const h = await idb('get'); list = h && h.getFile ? [{ h, label: '' }] : []; }
+  list = list.filter(x => x && x.h && x.h.getFile); if (!list.length) return;
+  const b = $('#bLast'), label = () => { b.textContent = list.length === 1 ? 'Reopen ' + list[0].h.name : 'Reopen ' + list.length + ' files'; b.title = list.map(x => x.label || x.h.name).join('\n'); };
+  b.hidden = false; label();
+  b.onclick = async () => { // each file may need its own permission prompt; a prompt needs a fresh click, so anything left waits for the next one
+    while (list.length) {
+      const { h, label: l } = list[0]; let p;
+      try { p = await h.queryPermission({ mode: 'readwrite' }); if (p !== 'granted') p = await h.requestPermission({ mode: 'readwrite' }); } catch (x) { break; }
+      list.shift(); if (p === 'granted') { try { await openHandle(h, l); } catch (x) { toast(h.name + ': ' + x.message, true); } }
+    }
+    if (list.length) { label(); b.hidden = false; toast('Click again to reopen the rest.'); } else b.hidden = true;
+  };
+})();

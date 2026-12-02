@@ -3,7 +3,7 @@
 :root[data-theme=light] { color-scheme: light; --bg:#eef1f3; --pan:#fff; --pan2:#f0f3f5; --line:#cdd6dc; --fg:#1c262c; --mut:#5b6b75; --grid:#d3dbe0; --acc:#11769e; --acc-fg:#fff;
   --src:#96650a; --bus:#11769e; --load:#4d5f6a; --rly:#7a4fb5; --wire:#8495a0; --ok:#1c8a52; --low:#96650a; --over:#c4461f; --dead:#b4c0c7; --err:#c5302a; --warn:#96650a; --info:#6d808c; --chip:#fff; }
 * { box-sizing:border-box } [hidden] { display:none!important }
-body { margin:0; height:100vh; display:grid; grid-template:auto minmax(0,1fr)/216px minmax(0,1fr) 328px; font:13px/1.4 "Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--fg); overflow:hidden }
+body { margin:0; height:100vh; display:grid; grid-template:auto auto minmax(0,1fr)/216px minmax(0,1fr) 328px; font:13px/1.4 "Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--fg); overflow:hidden }
 button,input,select { font:inherit; color:inherit; background:var(--pan2); border:1px solid var(--line); border-radius:4px; padding:3px 9px; min-width:0 }
 button { cursor:pointer } button:hover:not(:disabled) { border-color:var(--acc) } button:disabled { opacity:.4; cursor:default }
 :focus-visible { outline:2px solid var(--acc); outline-offset:1px } .pri { background:var(--acc); color:var(--acc-fg); border-color:var(--acc) } .danger { color:var(--err) }
@@ -42,3 +42,9 @@ nav { display:flex; border-bottom:1px solid var(--line) } nav button { flex:1; b
 #toast { position:fixed; bottom:20px; left:50%; transform:translate(-50%,20px); background:var(--fg); color:var(--bg); padding:8px 14px; border-radius:6px; opacity:0; pointer-events:none; transition:.15s; max-width:80vw; z-index:20 } #toast.show { opacity:1; transform:translate(-50%,0) } #toast.bad { background:var(--err); color:#fff }
 dialog { background:var(--pan); color:var(--fg); border:1px solid var(--line); border-radius:8px; width:min(860px,92vw); max-height:84vh; padding:18px } dialog::backdrop { background:#0008 } dialog h2 { margin:0 0 8px; font-size:16px } dialog .body { max-height:58vh; overflow:auto; margin-bottom:12px }
 @media (max-width:1000px) { body { grid-template-columns:150px minmax(0,1fr) 270px } .f { grid-template-columns:92px minmax(0,1fr) } }
+#tabs { grid-column:1/-1; display:flex; align-items:flex-end; gap:2px; padding:4px 8px 0; background:var(--bg); border-bottom:1px solid var(--line); overflow-x:auto; scrollbar-width:thin }
+.tabi { display:flex; align-items:center; gap:4px; flex:none; max-width:240px; padding:4px 4px 4px 11px; border:1px solid var(--line); border-bottom:0; border-radius:6px 6px 0 0; background:var(--pan2); color:var(--mut); cursor:pointer; white-space:nowrap; margin-bottom:-1px }
+.tabi span { overflow:hidden; text-overflow:ellipsis } .tabi b { color:var(--acc) } .tabi:hover { color:var(--fg) }
+.tabi.on { background:var(--pan); color:var(--fg); border-bottom:1px solid var(--pan); box-shadow:inset 0 2px var(--acc) }
+.tabi button { border:0; background:none; padding:0 5px; line-height:18px; color:var(--mut) } .tabi button:hover { color:var(--fg); background:var(--line) }
+#tabNew { border:0; background:none; padding:2px 10px; margin-bottom:2px; color:var(--mut) } #tabNew:hover { color:var(--fg) }

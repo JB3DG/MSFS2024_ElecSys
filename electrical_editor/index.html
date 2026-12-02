@@ -10,7 +10,6 @@
 <header id="bar">
   <div class="set"><button id="bNew">New</button><button id="bOpen" title="Ctrl+O">Open…</button><button id="bSave" class="pri" title="Ctrl+S">Save</button><button id="bSaveAs" title="Ctrl+Shift+S">Save as…</button></div>
   <div class="set"><button id="bUndo" title="Ctrl+Z" aria-label="Undo">↶</button><button id="bRedo" title="Ctrl+Y" aria-label="Redo">↷</button></div>
-  <strong id="file"></strong>
   <label class="set">Version <select id="ver" aria-label="Electrical system version"><option value="">?</option><option>2.0</option><option>2.1</option><option>2.2</option><option>2.3</option></select></label>
   <span class="grow"></span>
   <button id="bSim" title="T" aria-pressed="false">Trace power</button>
@@ -18,6 +17,7 @@
   <div class="set"><button id="bLayOut" title="Save node positions to a JSON file">Export layout</button><button id="bLayIn" title="Load node positions from a JSON file">Import layout</button></div>
   <button id="bTheme" aria-label="Switch light or dark" title="Switch light or dark">◐</button>
 </header>
+<nav id="tabs" role="tablist" aria-label="Open files"></nav>
 <aside id="left">
   <input id="find" type="search" placeholder="Find (Ctrl+F)" aria-label="Find component" spellcheck="false">
   <div id="found"></div>
@@ -38,7 +38,7 @@
   <div id="panel"></div>
 </aside>
 <div id="menu" hidden></div><div id="toast" role="status"></div><dialog id="dlg"></dialog>
-<input id="pick" type="file" accept=".cfg" hidden><input id="pickLay" type="file" accept=".json" hidden>
+<input id="pick" type="file" accept=".cfg" multiple hidden><input id="pickLay" type="file" accept=".json" hidden>
 <script src="model.js"></script>
 <script src="app.js"></script>
 </body>
